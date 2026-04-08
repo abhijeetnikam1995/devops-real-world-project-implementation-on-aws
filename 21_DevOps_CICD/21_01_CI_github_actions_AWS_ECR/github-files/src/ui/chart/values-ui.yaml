@@ -103,5 +103,5 @@ podDisruptionBudget:
 
 
 opentelemetry:
-  enabled: true
+  enabled: false
   instrumentation: "default-instrumentation"  
