@@ -1,0 +1,67 @@
+name: Deploy UI to AWS ECR
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "21_DevOps_CICD/21_01_CI_github_actions_AWS_ECR/github-files/src/ui/**"
+      - ".github/workflows/deploy-ui-to-aws.yml"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: write
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY: retail-store/ui
+  UI_SOURCE_DIR: 21_DevOps_CICD/21_01_CI_github_actions_AWS_ECR/github-files/src/ui
+  UI_VALUES_FILE: 21_DevOps_CICD/21_01_CI_github_actions_AWS_ECR/github-files/src/ui/chart/values-ui.yaml
+
+jobs:
+  build-push-and-update-helm:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::12345678:role/github-actions-oidc-role-ui3
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Compute image tags
+        run: |
+          SHA_TAG=sha-${GITHUB_SHA::7}
+          IMAGE_BASE="${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}"
+          echo "SHA_TAG=$SHA_TAG" >> "$GITHUB_ENV"
+          echo "IMAGE_BASE=$IMAGE_BASE" >> "$GITHUB_ENV"
+
+      - name: Build and push Docker image
+        run: |
+          docker build -t "$IMAGE_BASE:latest" "$UI_SOURCE_DIR"
+          docker tag "$IMAGE_BASE:latest" "$IMAGE_BASE:$SHA_TAG"
+          docker push "$IMAGE_BASE:latest"
+          docker push "$IMAGE_BASE:$SHA_TAG"
+
+      - name: Update Helm values with SHA tag
+        run: |
+          sed -i "s|^  tag: .*|  tag: $SHA_TAG|" "$UI_VALUES_FILE"
+
+      - name: Commit Helm values update
+        run: |
+          if git diff --quiet -- "$UI_VALUES_FILE"; then
+            echo "No Helm values changes to commit"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add "$UI_VALUES_FILE"
+          git commit -m "ci: update UI image tag to $SHA_TAG"
+          git push
